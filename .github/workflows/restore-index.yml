@@ -1,0 +1,20 @@
+name: Restore index
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout d030bc31c95b97e29fe966ffbfd9034f533abaf3 -- "index (1).html"
+          mv -f "index (1).html" index.html
+          git add -A
+          git commit -m "Restore index.html content from index (1).html"
+          git push
