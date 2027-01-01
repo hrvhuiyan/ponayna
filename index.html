@@ -310,6 +310,11 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
 .backend-pill::before{content:"";width:9px;height:9px;border-radius:50%;background:#1faa55}
 .backend-pill.off{background:#fff7e0;color:#6b5410}
 .backend-pill.off::before{background:#e0a800}
+.account-dot{position:absolute;top:2px;right:2px;width:13px;height:13px;border-radius:50%;background:#1faa55;border:2px solid #fff}
+.account-dot[hidden]{display:none}
+.account-tabs{display:flex;gap:8px;margin:18px 0 16px}
+.account-tabs button{flex:1;border:2px solid var(--line);background:#fff;color:var(--primary-d);border-radius:99px;min-height:46px;font-weight:700}
+.account-tabs button.on{background:var(--primary);border-color:var(--primary);color:#fff}
 @media(max-width:640px){.form-grid{grid-template-columns:1fr}.pay-opts{grid-template-columns:1fr}.checkout-box,.admin-box{padding:22px 18px}.admin-row{grid-template-columns:48px 1fr}.admin-actions{grid-column:1/-1;justify-content:flex-start}}
 
 @media(max-width:1020px){
@@ -407,6 +412,7 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
       <div class="header-actions">
         <button class="icon-btn" id="accountBtn" aria-label="Account">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+          <span class="account-dot" id="accountDot" hidden></span>
         </button>
         <button class="icon-btn" id="wishBtn" aria-label="Wishlist">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8.5 3.6c0 3.7-3.5 6.9-8.5 10.9Z"/></svg>
@@ -525,7 +531,6 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
         <li><button data-info="Quality Promise">Quality Promise</button></li>
         <li><button data-info="Store Locator">Store Locator</button></li>
         <li><button data-info="Careers">Careers</button></li>
-        <li><button id="adminLink">Admin</button></li>
       </ul>
     </div>
     <div>
@@ -582,15 +587,7 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
 <div class="modal" id="accountModal" hidden inert aria-hidden="true" role="dialog" aria-modal="true" aria-label="Account">
   <div class="modal-card" style="width:min(520px,100%)">
     <button class="close-x modal-x" data-close aria-label="Close account">✕</button>
-    <div class="account-box">
-      <div class="eyebrow">My Account</div>
-      <h2>Welcome to Ponayna</h2>
-      <p style="color:var(--muted)">No account needed to shop. Your cart, wishlist and order history are saved on this device, so you can pick up right where you left off.</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:22px">
-        <button class="btn accent" id="acctShop">Continue Shopping</button>
-        <button class="btn ghost" id="acctOrders">My Orders</button>
-      </div>
-    </div>
+    <div class="account-box" id="accountContent"></div>
   </div>
 </div>
 
@@ -619,8 +616,9 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
    CONFIG — Supabase free backend (owner: paste your values here)
    ------------------------------------------------------------
    1. Create a free project at https://supabase.com
-   2. In the shop, open Admin (footer) and follow "Backend setup"
-      there: run the SQL, create your admin user.
+   2. In the shop, open Admin by typing #admin at the end of the
+      shop URL (there is no public Admin button) and follow
+      "Backend setup" there: run the SQL, create your admin user.
    3. In Supabase: Settings -> API -> copy "Project URL" and the
       "anon public" key, and paste them below between the quotes.
    4. Re-upload this index.html to GitHub. Done — products, orders
@@ -631,10 +629,19 @@ footer ul button:hover,footer ul a:hover{color:var(--accent)}
    ============================================================ */
 var SUPABASE_URL = "https://jozvhsacwbdsxkvvkrgr.supabase.co";
 var SUPABASE_ANON_KEY = "sb_publishable_zCJIAPlwZZ-7XiLRWhZTFA_YFK8LVLN";
+/* Google Sheet order backup: every successful order is also sent
+   to this Google Form (already created and tested), and Muse
+   syncs the responses into the "Ponayna Orders" Google Sheet.
+   Leave SHEET_FORM_URL empty to turn the backup off. */
+var SHEET_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSf6kbwggCFBW3JMfR-p6Vmp9luj-GomhtMFhnA9MeegOS5cjw/formResponse";
+var SHEET_FORM_FIELD = "entry.244907759";
 /* ==================== end of CONFIG ======================== */
 var BACKEND = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 var sb = null;                 /* Supabase client, created in initBackend() */
-var adminUser = null;          /* logged-in Supabase admin user */
+var currentUser = null;        /* logged-in Supabase user (customer or admin) */
+var isAdminUser = false;       /* true only if currentUser email is in admins table */
+var adminUser = null;          /* currentUser when isAdminUser, else null */
+var billOrders = {};           /* order id -> order, for bill PDF downloads */
 var productsFromBackend = false;
 var backendProductsEmpty = false;
 var backendError = "";
@@ -853,9 +860,7 @@ document.addEventListener("click",function(e){
   if(info) toast(info.dataset.info+" — coming soon on Ponayna.");
 });
 $("menuBtn").addEventListener("click",function(){openPanel("menuDrawer")});
-$("accountBtn").addEventListener("click",function(){openPanel("accountModal")});
-$("acctShop").addEventListener("click",function(){closeAll();$("shop").scrollIntoView({behavior:"smooth"})});
-$("acctOrders").addEventListener("click",function(){showMyOrders()});
+$("accountBtn").addEventListener("click",function(){renderAccount();openPanel("accountModal")});
 $("brandHome").addEventListener("click",function(e){e.preventDefault();setCategory("All",false);window.scrollTo({top:0,behavior:"smooth"})});
 document.querySelector("[data-home]").addEventListener("click",function(e){e.preventDefault();window.scrollTo({top:0,behavior:"smooth"})});
 
@@ -1021,17 +1026,21 @@ function summaryHtml(items,sub,delivery){
 function openCheckout(){
   if(!Object.keys(state.cart).length){toast("Your cart is empty");return}
   var items=orderItems(), sub=cartTotals().sub;
+  var prof=customerProfile();
   $("checkoutContent").innerHTML='<div class="checkout-box"><div class="eyebrow">Checkout</div><h2>Place your order</h2>'+
     '<p style="color:var(--muted);margin-top:0">Fill in your details — pay by Cash on Delivery, bKash or Nagad when your order arrives. No online payment gateway.</p>'+
-    '<div id="coSummary">'+summaryHtml(items,sub,deliveryCharge("inside",sub))+'</div>'+
+    (currentUser
+      ? '<div class="notice" style="background:var(--mint);border-color:var(--sand);color:var(--primary-d)">Logged in as <b>'+esc(currentUser.email)+'</b> — your saved details are filled in below. This order will appear in <b>My Orders</b>.</div>'
+      : '<p style="color:var(--muted);font-size:.92rem">Guest checkout works fine. <button type="button" class="remove" id="coLoginBtn" style="color:var(--primary);font-weight:700">Log in / create account</button> for faster checkout and order history.</p>')+
+    '<div id="coSummary">'+summaryHtml(items,sub,deliveryCharge(prof.area==="outside"?"outside":"inside",sub))+'</div>'+
     '<form id="coForm" novalidate>'+
     '<div class="form-grid">'+
-    '<div class="field" id="f-name"><label for="coName">Your name *</label><input id="coName" autocomplete="name" placeholder="e.g. Md. Harun Or Rashid"><span class="err-msg">Please enter your name.</span></div>'+
-    '<div class="field" id="f-phone"><label for="coPhone">Mobile number *</label><input id="coPhone" inputmode="tel" autocomplete="tel" placeholder="01XXXXXXXXX"><span class="err-msg">Enter a valid Bangladeshi mobile number (01XXXXXXXXX).</span></div>'+
+    '<div class="field" id="f-name"><label for="coName">Your name *</label><input id="coName" autocomplete="name" placeholder="e.g. Md. Harun Or Rashid" value="'+esc(prof.name||"")+'"><span class="err-msg">Please enter your name.</span></div>'+
+    '<div class="field" id="f-phone"><label for="coPhone">Mobile number *</label><input id="coPhone" inputmode="tel" autocomplete="tel" placeholder="01XXXXXXXXX" value="'+esc(prof.phone||"")+'"><span class="err-msg">Enter a valid Bangladeshi mobile number (01XXXXXXXXX).</span></div>'+
     '</div>'+
-    '<div class="field" id="f-address"><label for="coAddress">Full address *</label><textarea id="coAddress" placeholder="House, road, area, thana/upazila, district"></textarea><span class="err-msg">Please enter your full delivery address.</span></div>'+
+    '<div class="field" id="f-address"><label for="coAddress">Full address *</label><textarea id="coAddress" placeholder="House, road, area, thana/upazila, district">'+esc(prof.address||"")+'</textarea><span class="err-msg">Please enter your full delivery address.</span></div>'+
     '<div class="form-grid">'+
-    '<div class="field"><label for="coArea">Delivery area *</label><select id="coArea"><option value="inside">Inside Dhaka — '+money(SETTINGS.deliveryInside)+'</option><option value="outside">Outside Dhaka — '+money(SETTINGS.deliveryOutside)+'</option></select><span class="hint">Free delivery on orders over '+money(SETTINGS.freeOver)+'.</span></div>'+
+    '<div class="field"><label for="coArea">Delivery area *</label><select id="coArea"><option value="inside"'+(prof.area!=="outside"?" selected":"")+'>Inside Dhaka — '+money(SETTINGS.deliveryInside)+'</option><option value="outside"'+(prof.area==="outside"?" selected":"")+'>Outside Dhaka — '+money(SETTINGS.deliveryOutside)+'</option></select><span class="hint">Free delivery on orders over '+money(SETTINGS.freeOver)+'.</span></div>'+
     '<div class="field"><label for="coNote">Order note (optional)</label><input id="coNote" placeholder="Anything we should know?"></div>'+
     '</div>'+
     '<div class="field"><label>Payment method *</label><div class="pay-opts">'+
@@ -1045,6 +1054,8 @@ function openCheckout(){
     '<button type="button" class="btn wa" id="coWhatsApp" style="flex:1;min-width:200px">Order via WhatsApp</button>'+
     '</div></form></div>';
   openPanel("checkoutModal");
+  var coLogin=$("coLoginBtn");
+  if(coLogin) coLogin.addEventListener("click",function(){renderAccount();openPanel("accountModal")});
   $("coArea").addEventListener("change",function(){
     $("coSummary").innerHTML=summaryHtml(items,sub,deliveryCharge(this.value,sub));
   });
@@ -1063,28 +1074,65 @@ function readCheckoutForm(){
   if(!ok){toast("Please fix the highlighted fields");return null}
   return {name:name,phone:phone,address:address,area:area,note:note,payment:pay};
 }
+/* Google Sheet backup: fire-and-forget copy of the order, sent to
+   the Google Form as a JSON string; Muse syncs the form responses
+   into the "Ponayna Orders" Sheet. no-cors + urlencoded body is
+   what Google Forms accepts from a browser. Any failure is silent
+   — it must never block or break checkout. */
+function backupOrderToSheet(order){
+  if(!SHEET_FORM_URL) return;
+  try{
+    var payload={
+      date:order.date, orderId:order.id,
+      name:order.customer.name, mobile:order.customer.phone,
+      address:order.customer.address,
+      area:order.customer.area==="outside"?"Outside Dhaka":"Inside Dhaka",
+      payment:order.customer.payment,
+      itemsText:order.items.map(function(i){return i.name+" ("+i.size+") x "+i.qty+" = "+i.line}).join("; "),
+      items:order.items,
+      subtotal:order.subtotal, delivery:order.delivery, total:order.total,
+      note:order.customer.note||"", status:order.status
+    };
+    var body=new URLSearchParams();
+    body.append(SHEET_FORM_FIELD, JSON.stringify(payload));
+    fetch(SHEET_FORM_URL,{
+      method:"POST", mode:"no-cors", keepalive:true,
+      headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:body
+    }).catch(function(){});
+  }catch(e){}
+}
 async function placeOrder(viaWhatsApp){
   var c=readCheckoutForm(); if(!c) return;
   if(viaWhatsApp && !SETTINGS.whatsapp){
-    $("coNotice").innerHTML='<div class="notice">WhatsApp ordering is not set up yet. The shop owner can add the shop WhatsApp number in <b>Admin → Shop settings</b>. You can still place the order with the Place Order button.</div>';
+    $("coNotice").innerHTML='<div class="notice">WhatsApp ordering is not available right now. You can still place the order with the Place Order button.</div>';
     return;
   }
   var items=orderItems(), sub=cartTotals().sub, delivery=deliveryCharge(c.area,sub);
+  if(currentUser) c.email=currentUser.email;
   var order={
     id:"PON-"+Date.now().toString(36).toUpperCase()+Math.floor(Math.random()*90+10),
     date:new Date().toISOString(), customer:c, items:items,
+    email:currentUser?currentUser.email:"",
     subtotal:sub, delivery:delivery, total:sub+delivery, status:"Pending"
   };
   /* open the WhatsApp tab now (before any await) so popup blockers allow it */
   var waWin = viaWhatsApp ? window.open("","_blank") : null;
   var backendSaved = !BACKEND;
   if(BACKEND && sb){
-    var res = await sb.from("orders").insert({
+    var row={
       id:order.id, customer_name:c.name, mobile:c.phone, address:c.address,
       area:c.area, payment_method:c.payment, items:items,
       subtotal:sub, delivery_charge:delivery, total:order.total,
       note:c.note||"", status:"Pending"
-    });
+    };
+    if(currentUser) row.customer_email=currentUser.email;
+    var res = await sb.from("orders").insert(row);
+    if(res.error && row.customer_email && /customer_email|column|schema cache/i.test(res.error.message||"")){
+      /* customer_email column not added yet (extra SQL not run) — save without it */
+      delete row.customer_email;
+      res = await sb.from("orders").insert(row);
+    }
     if(!res.error){
       backendSaved = true;
       /* reduce stock in the backend (best effort; needs the SQL function) */
@@ -1101,6 +1149,8 @@ async function placeOrder(viaWhatsApp){
     return;
   }
   var orders=loadOrders(); orders.unshift(order); saveOrders(orders);
+  if(currentUser) saveCustomerProfile({name:c.name,phone:c.phone,address:c.address,area:c.area});
+  backupOrderToSheet(order);
   items.forEach(function(i){var p=byId(i.id);if(p)p.stock=Math.max(0,(p.stock||0)-i.qty)});
   saveProducts();
   state.cart={}; updateBadges(); renderCart(); renderGrid();
@@ -1119,6 +1169,7 @@ function orderText(o){
     "Address: "+o.customer.address,
     "Area: "+(o.customer.area==="outside"?"Outside Dhaka":"Inside Dhaka"),
     "Payment: "+o.customer.payment];
+  if(o.email||o.customer.email) lines.push("Email: "+(o.email||o.customer.email));
   if(o.customer.note) lines.push("Note: "+o.customer.note);
   lines.push("","Items:");
   o.items.forEach(function(i){lines.push("- "+i.name+" ("+i.size+") x "+i.qty+" = "+money(i.line))});
@@ -1128,11 +1179,12 @@ function orderText(o){
   return lines.join("\n");
 }
 function openWhatsApp(o){
-  if(!SETTINGS.whatsapp){toast("Set the shop WhatsApp number in Admin first");return}
+  if(!SETTINGS.whatsapp){toast("WhatsApp ordering is not available right now");return}
   var num=SETTINGS.whatsapp.replace(/[^0-9]/g,"").replace(/^0/,"880");
   window.open("https://wa.me/"+num+"?text="+encodeURIComponent(orderText(o)),"_blank");
 }
 function showConfirmation(o,backendFailed){
+  registerBill(o);
   $("checkoutContent").innerHTML='<div class="checkout-box"><div class="success" style="padding:10px 0 4px"><div class="tick">✓</div>'+
     '<h2 style="margin:0 0 8px">Order placed!</h2>'+
     '<p style="color:var(--muted)">Dhonnobad, '+esc(o.customer.name)+'! Your order <b>'+esc(o.id)+'</b> is received (<b>Pending</b>).<br>We will call <b>'+esc(o.customer.phone)+'</b> to confirm before delivery.</p></div>'+
@@ -1142,27 +1194,311 @@ function showConfirmation(o,backendFailed){
     '<div class="row"><span>Deliver to</span><span style="text-align:right">'+esc(o.customer.address)+' ('+(o.customer.area==="outside"?"Outside Dhaka":"Inside Dhaka")+')</span></div>'+
     '<div class="row"><span>Payment</span><span>'+esc(o.customer.payment)+'</span></div>'+
     (o.customer.note?'<div class="row"><span>Note</span><span>'+esc(o.customer.note)+'</span></div>':'')+'</div>'+
+    '<button class="btn ghost" data-bill="'+esc(o.id)+'" style="width:100%;margin-bottom:10px">Download bill (PDF)</button>'+
     (SETTINGS.whatsapp
       ? '<button class="btn wa" id="confWhatsApp" style="width:100%;margin-bottom:10px">Send this order on WhatsApp</button>'
-      : '<div class="notice">Tip for the shop owner: add your WhatsApp number in <b>Admin → Shop settings</b> so customers can send orders on WhatsApp.</div>')+
+      : '')+
     '<button class="btn accent" id="confContinue" style="width:100%">Continue Shopping</button></div>';
   var wa=$("confWhatsApp"); if(wa) wa.addEventListener("click",function(){openWhatsApp(o)});
   $("confContinue").addEventListener("click",function(){closeAll();$("shop").scrollIntoView({behavior:"smooth"})});
 }
-function showMyOrders(){
-  var orders=loadOrders();
-  var box=document.querySelector("#accountModal .account-box");
-  if(!orders.length){toast("No orders yet on this device.");return}
+/* ---------- customer accounts ---------- */
+function profileKey(){return currentUser?"ponayna_profile_"+String(currentUser.email).toLowerCase():""}
+function customerProfile(){
+  if(!currentUser) return {};
+  var local=loadJSON(profileKey(),{});
+  var meta=currentUser.user_metadata||{};
+  return {
+    name:local.name||meta.name||"",
+    phone:local.phone||meta.phone||"",
+    address:local.address||meta.address||"",
+    area:local.area||meta.area||"inside"
+  };
+}
+function saveCustomerProfile(p){
+  if(!currentUser) return;
+  saveJSON(profileKey(),p);
+  if(sb){ try{ sb.auth.updateUser({data:p}).catch(function(){}); }catch(e){} }
+}
+function updateAccountBtn(){
+  var dot=$("accountDot"); if(dot) dot.hidden=!currentUser;
+  $("accountBtn").setAttribute("aria-label",currentUser?("Account — logged in as "+currentUser.email):"Account");
+}
+var accountMode="login"; /* "login" | "signup" */
+function renderAccount(){
+  var box=$("accountContent"); if(!box) return;
+  if(currentUser){
+    var prof=customerProfile();
+    box.innerHTML='<div class="eyebrow">My Account</div>'+
+      '<h2>Assalamu alaikum'+(prof.name?', '+esc(prof.name.split(" ")[0]):'')+'!</h2>'+
+      '<p style="color:var(--muted);margin-top:0">Logged in as <b>'+esc(currentUser.email)+'</b>. Your details below fill in automatically at checkout.</p>'+
+      '<form id="profileForm">'+
+      '<div class="field"><label for="pfName">Your name</label><input id="pfName" autocomplete="name" value="'+esc(prof.name||"")+'"></div>'+
+      '<div class="field"><label for="pfPhone">Mobile number</label><input id="pfPhone" inputmode="tel" autocomplete="tel" placeholder="01XXXXXXXXX" value="'+esc(prof.phone||"")+'"></div>'+
+      '<div class="field"><label for="pfAddress">Delivery address</label><textarea id="pfAddress" placeholder="House, road, area, thana/upazila, district">'+esc(prof.address||"")+'</textarea></div>'+
+      '<div class="field"><label for="pfArea">Delivery area</label><select id="pfArea"><option value="inside"'+(prof.area!=="outside"?" selected":"")+'>Inside Dhaka</option><option value="outside"'+(prof.area==="outside"?" selected":"")+'>Outside Dhaka</option></select></div>'+
+      '<button class="btn accent" style="width:100%">Save my details</button></form>'+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">'+
+      '<button class="btn ghost" id="acctOrders" style="flex:1">My Orders</button>'+
+      '<button class="btn ghost" id="acctShop" style="flex:1">Continue Shopping</button></div>'+
+      (isAdminUser?'<button class="btn ghost" id="acctAdmin" style="width:100%;margin-top:10px">Open shop admin panel</button>':'')+
+      '<button class="btn danger" id="acctLogout" style="width:100%;margin-top:10px">Log out</button>';
+    $("profileForm").addEventListener("submit",function(e){
+      e.preventDefault();
+      saveCustomerProfile({name:$("pfName").value.trim(),phone:$("pfPhone").value.trim(),address:$("pfAddress").value.trim(),area:$("pfArea").value});
+      toast("Your details are saved");
+    });
+    $("acctOrders").addEventListener("click",showMyOrders);
+    $("acctShop").addEventListener("click",function(){closeAll();$("shop").scrollIntoView({behavior:"smooth"})});
+    var adm=$("acctAdmin"); if(adm) adm.addEventListener("click",openAdmin);
+    $("acctLogout").addEventListener("click",async function(){
+      if(sb) await sb.auth.signOut();
+      await refreshAuthUser(null);
+      backendOrders=null;
+      renderAccount(); toast("Logged out. Allah hafez!");
+    });
+    return;
+  }
+  var signup=accountMode==="signup";
+  box.innerHTML='<div class="eyebrow">My Account</div>'+
+    '<h2>Welcome to Ponayna</h2>'+
+    '<p style="color:var(--muted);margin-top:0">Create a free account to check out faster and see your orders anytime. Guest checkout also works — no account needed to shop.</p>'+
+    '<div class="account-tabs" role="tablist">'+
+    '<button type="button" id="tabLogin" class="'+(!signup?"on":"")+'">Log in</button>'+
+    '<button type="button" id="tabSignup" class="'+(signup?"on":"")+'">Create account</button></div>'+
+    (BACKEND&&!sb?'<div class="notice">Account service could not load — check your internet and reload the page. You can still shop as a guest.</div>':'')+
+    '<form id="accountForm" novalidate>'+
+    (signup
+      ? '<div class="field"><label for="acName">Your name</label><input id="acName" autocomplete="name" placeholder="e.g. Md. Harun Or Rashid"></div>'+
+        '<div class="field"><label for="acPhone">Mobile number</label><input id="acPhone" inputmode="tel" autocomplete="tel" placeholder="01XXXXXXXXX"></div>'+
+        '<div class="field"><label for="acAddress">Delivery address</label><textarea id="acAddress" placeholder="House, road, area, thana/upazila, district"></textarea></div>'
+      : '')+
+    '<div class="field" id="f-ac-email"><label for="acEmail">Email *</label><input id="acEmail" type="email" autocomplete="email" placeholder="you@example.com"><span class="err-msg">Please enter a valid email address.</span></div>'+
+    '<div class="field" id="f-ac-pass"><label for="acPass">Password *</label><input id="acPass" type="password" autocomplete="'+(signup?"new-password":"current-password")+'" placeholder="'+(signup?"At least 6 characters":"Your password")+'"><span class="err-msg" id="acErr">Password must be at least 6 characters.</span></div>'+
+    '<div id="acNotice"></div>'+
+    '<button class="btn accent" id="acSubmit" style="width:100%">'+(signup?"Create my account":"Log in")+'</button></form>'+
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">'+
+    '<button class="btn ghost" id="acctShop" style="flex:1">Continue Shopping</button>'+
+    '<button class="btn ghost" id="acctOrders" style="flex:1">My Orders</button></div>';
+  $("tabLogin").addEventListener("click",function(){accountMode="login";renderAccount()});
+  $("tabSignup").addEventListener("click",function(){accountMode="signup";renderAccount()});
+  $("acctShop").addEventListener("click",function(){closeAll();$("shop").scrollIntoView({behavior:"smooth"})});
+  $("acctOrders").addEventListener("click",showMyOrders);
+  $("accountForm").addEventListener("submit",async function(e){
+    e.preventDefault();
+    var email=$("acEmail").value.trim(), pass=$("acPass").value;
+    var badEmail=!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    $("f-ac-email").classList.toggle("invalid",badEmail);
+    $("f-ac-pass").classList.toggle("invalid",pass.length<6);
+    if(badEmail||pass.length<6) return;
+    if(!sb){$("acNotice").innerHTML='<div class="notice">Account service is not reachable right now. Please check your internet and try again.</div>';return}
+    var btn=$("acSubmit"); btn.disabled=true; btn.textContent="Please wait…";
+    try{
+      if(signup){
+        var meta={name:$("acName").value.trim(),phone:$("acPhone").value.trim(),address:$("acAddress").value.trim(),area:"inside"};
+        var r=await sb.auth.signUp({email:email,password:pass,options:{data:meta}});
+        if(r.error) throw r.error;
+        if(r.data && r.data.session){
+          await refreshAuthUser(r.data.session.user);
+          saveCustomerProfile(meta);
+          renderAccount(); toast("Account created — welcome to Ponayna!");
+        } else {
+          accountMode="login"; renderAccount();
+          var n=$("acNotice");
+          if(n) n.innerHTML='<div class="notice" style="background:var(--mint);border-color:var(--sand);color:var(--primary-d)">Account created! Please check <b>'+esc(email)+'</b> and click the confirmation link, then log in here.</div>';
+          var em=$("acEmail"); if(em) em.value=email;
+        }
+      } else {
+        var r2=await sb.auth.signInWithPassword({email:email,password:pass});
+        if(r2.error) throw r2.error;
+        await refreshAuthUser(r2.data.user);
+        renderAccount(); toast("Welcome back to Ponayna!");
+      }
+    }catch(err){
+      btn.disabled=false; btn.textContent=signup?"Create my account":"Log in";
+      $("acErr").textContent=(err&&err.message)?err.message:"Something went wrong. Please try again.";
+      $("f-ac-pass").classList.add("invalid");
+    }
+  });
+}
+async function showMyOrders(){
+  var box=$("accountContent"); if(!box) return;
+  box.innerHTML='<div class="eyebrow">My Orders</div><h2>Order history</h2><p style="color:var(--muted)">Loading your orders…</p>';
+  var byIdMap={}, merged=[];
+  loadOrders().forEach(function(o){byIdMap[o.id]=o;merged.push(o)});
+  if(currentUser && sb){
+    try{
+      var r=await sb.from("orders").select("*").eq("customer_email",currentUser.email).order("created_at",{ascending:false});
+      if(!r.error && r.data){
+        r.data.map(mapOrder).forEach(function(o){
+          if(byIdMap[o.id]){Object.assign(byIdMap[o.id],o)}
+          else{byIdMap[o.id]=o;merged.push(o)}
+        });
+      }
+    }catch(e){}
+  }
+  merged.sort(function(a,b){return new Date(b.date)-new Date(a.date)});
   box.innerHTML='<div class="eyebrow">My Orders</div><h2>Order history</h2>'+
-    orders.map(function(o){
+    (currentUser
+      ? '<p style="color:var(--muted);margin-top:0">Orders for <b>'+esc(currentUser.email)+'</b> and orders placed on this device.</p>'
+      : '<p style="color:var(--muted);margin-top:0">Orders placed on this device. Log in to see orders from your account on any device.</p>')+
+    (merged.length?merged.map(function(o){
+      registerBill(o);
       return '<div class="order-card"><div class="head"><b>'+esc(o.id)+'</b><span class="status-pill">'+esc(o.status)+'</span></div>'+
       '<p>'+new Date(o.date).toLocaleString()+' • '+esc(o.customer.payment)+'</p>'+
       o.items.map(function(i){return '<p>• '+esc(i.name)+' ('+esc(i.size)+') × '+(Number(i.qty)||0)+' — '+money(i.line)+'</p>'}).join("")+
-      '<p><b>Total: '+money(o.total)+'</b> (delivery '+(o.delivery?money(o.delivery):"Free")+')</p></div>';
-    }).join("")+
+      '<p>Subtotal '+money(o.subtotal)+' + Delivery '+(o.delivery?money(o.delivery):"Free")+' = <b>'+money(o.total)+'</b></p>'+
+      '<button class="btn ghost small" data-bill="'+esc(o.id)+'">Download bill (PDF)</button></div>';
+    }).join(""):'<div class="drawer-empty"><h3>No orders yet</h3><p>When you place an order, it will appear here with its bill.</p></div>')+
+    '<button class="btn ghost" id="ordersBack" style="width:100%;margin-bottom:10px">Back to account</button>'+
     '<button class="btn accent" data-close style="width:100%">Close</button>';
+  $("ordersBack").addEventListener("click",renderAccount);
 }
 
+/* ---------- bill / invoice PDF ---------- */
+function registerBill(o){if(o&&o.id)billOrders[o.id]=o}
+document.addEventListener("click",function(e){
+  var b=e.target.closest("[data-bill]"); if(!b) return;
+  var o=billOrders[b.dataset.bill];
+  if(!o){var all=loadOrders();for(var i=0;i<all.length;i++)if(all[i].id===b.dataset.bill)o=all[i]}
+  if(o) downloadBill(o); else toast("Bill not found for this order");
+});
+/* Build a real PDF file in the browser (invoice drawn on canvas,
+   embedded as a JPEG page) — no library download needed, so the
+   bill works even on a slow connection. */
+function invoicePdfBlob(canvas){
+  var jpeg=atob(canvas.toDataURL("image/jpeg",0.92).split(",")[1]);
+  var pageW=595, pageH=Math.round(595*canvas.height/canvas.width);
+  var content="q "+pageW+" 0 0 "+pageH+" 0 0 cm /Im0 Do Q";
+  var objects=[
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+pageW+" "+pageH+"] "+
+      "/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /XObject /Subtype /Image /Width "+canvas.width+" /Height "+canvas.height+
+      " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpeg.length+" >>\nstream\n"+jpeg+"\nendstream",
+    "<< /Length "+content.length+" >>\nstream\n"+content+"\nendstream"
+  ];
+  var pdf="%PDF-1.4\n", offsets=[];
+  objects.forEach(function(body,i){
+    offsets.push(pdf.length);
+    pdf+=(i+1)+" 0 obj\n"+body+"\nendobj\n";
+  });
+  var xref=pdf.length;
+  pdf+="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";
+  offsets.forEach(function(off){
+    pdf+=("0000000000"+off).slice(-10)+" 00000 n \n";
+  });
+  pdf+="trailer\n<< /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";
+  var bytes=new Uint8Array(pdf.length);
+  for(var i=0;i<pdf.length;i++) bytes[i]=pdf.charCodeAt(i)&0xff;
+  return new Blob([bytes],{type:"application/pdf"});
+}
+async function downloadBill(o){
+  toast("Preparing your bill PDF…");
+  try{
+    if(document.fonts&&document.fonts.ready) await document.fonts.ready;
+    var blob=invoicePdfBlob(drawInvoiceCanvas(o));
+    var url=URL.createObjectURL(blob);
+    var a=document.createElement("a");
+    a.href=url; a.download="Ponayna-bill-"+o.id+".pdf";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){URL.revokeObjectURL(url)},4000);
+    toast("Bill downloaded — check your downloads");
+  }catch(e){
+    toast("Bill could not be made on this device. Please screenshot your order confirmation.");
+  }
+}
+function wrapText(ctx,text,maxW){
+  var words=String(text||"").split(/\s+/),lines=[],line="";
+  words.forEach(function(w){
+    var test=line?line+" "+w:w;
+    if(ctx.measureText(test).width>maxW&&line){lines.push(line);line=w}
+    else line=test;
+  });
+  if(line)lines.push(line);
+  return lines.length?lines:[""];
+}
+function drawInvoiceCanvas(o){
+  var W=1240,P=80,cw=W-P*2;
+  var measure=document.createElement("canvas").getContext("2d");
+  /* pre-measure item rows */
+  measure.font='600 34px "Hind Siliguri",sans-serif';
+  var rows=o.items.map(function(i){
+    var nameLines=wrapText(measure,i.name+" ("+i.size+")",cw-430);
+    return {i:i,lines:nameLines,h:Math.max(58,nameLines.length*42+22)};
+  });
+  measure.font='400 34px "Hind Siliguri",sans-serif';
+  var addrLines=wrapText(measure,o.customer.address+" ("+(o.customer.area==="outside"?"Outside Dhaka":"Inside Dhaka")+")",cw);
+  var itemsH=rows.reduce(function(s,r){return s+r.h},0);
+  var H=250 /* header */+190 /* bill to */+addrLines.length*44+70 /* table head */+itemsH+250 /* totals */+190 /* footer */;
+  var canvas=document.createElement("canvas");canvas.width=W;canvas.height=H;
+  var ctx=canvas.getContext("2d");
+  ctx.fillStyle="#ffffff";ctx.fillRect(0,0,W,H);
+  /* header band */
+  ctx.fillStyle="#053b33";ctx.fillRect(0,0,W,210);
+  ctx.fillStyle="#c6f24e";ctx.font='700 74px "Baloo Da 2","Hind Siliguri",sans-serif';
+  ctx.fillText("Ponayna",P,105);
+  ctx.fillStyle="#ffffff";ctx.font='600 38px "Hind Siliguri",sans-serif';
+  ctx.fillText("পণ্যায়না • সব প্রয়োজন, এক ঠিকানায়",P,162);
+  ctx.textAlign="right";ctx.fillStyle="#ffffff";ctx.font='700 52px "Baloo Da 2","Hind Siliguri",sans-serif';
+  ctx.fillText("Bill / Invoice",W-P,100);
+  ctx.font='400 32px "Hind Siliguri",sans-serif';ctx.fillStyle="#cfe8dc";
+  ctx.fillText("Order ID: "+o.id,W-P,148);
+  ctx.fillText(new Date(o.date).toLocaleString(),W-P,188);
+  ctx.textAlign="left";
+  var y=290;
+  ctx.fillStyle="#0a6b54";ctx.font='700 32px "Hind Siliguri",sans-serif';
+  ctx.fillText("BILL TO",P,y);y+=50;
+  ctx.fillStyle="#0b2e2a";ctx.font='700 40px "Hind Siliguri",sans-serif';
+  ctx.fillText(o.customer.name,P,y);y+=48;
+  ctx.font='400 34px "Hind Siliguri",sans-serif';ctx.fillStyle="#33524c";
+  ctx.fillText("Mobile: "+o.customer.phone+((o.email||o.customer.email)?"   •   "+(o.email||o.customer.email):""),P,y);y+=48;
+  addrLines.forEach(function(l){ctx.fillText(l,P,y);y+=44});
+  y+=26;
+  /* items table header */
+  ctx.fillStyle="#0a6b54";ctx.fillRect(P,y,cw,62);
+  ctx.fillStyle="#ffffff";ctx.font='700 32px "Hind Siliguri",sans-serif';
+  ctx.fillText("Item",P+22,y+42);
+  ctx.textAlign="right";
+  ctx.fillText("Qty",W-P-330,y+42);
+  ctx.fillText("Unit price",W-P-170,y+42);
+  ctx.fillText("Amount",W-P-22,y+42);
+  ctx.textAlign="left";y+=62;
+  rows.forEach(function(r,idx){
+    if(idx%2===0){ctx.fillStyle="#f3faf5";ctx.fillRect(P,y,cw,r.h)}
+    ctx.fillStyle="#0b2e2a";ctx.font='600 34px "Hind Siliguri",sans-serif';
+    r.lines.forEach(function(l,j){ctx.fillText(l,P+22,y+44+j*42)});
+    ctx.textAlign="right";ctx.font='400 34px "Hind Siliguri",sans-serif';
+    ctx.fillText(String(Number(r.i.qty)||0),W-P-330,y+44);
+    ctx.fillText(money(r.i.price),W-P-170,y+44);
+    ctx.font='700 34px "Hind Siliguri",sans-serif';
+    ctx.fillText(money(r.i.line),W-P-22,y+44);
+    ctx.textAlign="left";y+=r.h;
+  });
+  ctx.strokeStyle="#d8e8de";ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(P,y);ctx.lineTo(W-P,y);ctx.stroke();y+=58;
+  /* totals */
+  var tx=W-P-430;
+  ctx.font='400 36px "Hind Siliguri",sans-serif';ctx.fillStyle="#33524c";
+  ctx.fillText("Subtotal",tx,y);ctx.textAlign="right";ctx.fillText(money(o.subtotal),W-P,y);ctx.textAlign="left";y+=52;
+  ctx.fillText("Delivery",tx,y);ctx.textAlign="right";ctx.fillText(o.delivery?money(o.delivery):"Free",W-P,y);ctx.textAlign="left";y+=20;
+  ctx.strokeStyle="#cfe9da";ctx.setLineDash([10,8]);
+  ctx.beginPath();ctx.moveTo(tx,y);ctx.lineTo(W-P,y);ctx.stroke();ctx.setLineDash([]);y+=58;
+  ctx.fillStyle="#053b33";ctx.font='700 46px "Baloo Da 2","Hind Siliguri",sans-serif';
+  ctx.fillText("Total",tx,y);ctx.textAlign="right";ctx.fillText(money(o.total),W-P,y);ctx.textAlign="left";y+=64;
+  ctx.font='400 34px "Hind Siliguri",sans-serif';ctx.fillStyle="#33524c";
+  ctx.fillText("Payment method: "+o.customer.payment,P,y);
+  ctx.textAlign="right";ctx.fillText("Status: "+o.status,W-P,y);ctx.textAlign="left";y+=56;
+  if(o.customer.note){ctx.fillText("Note: "+o.customer.note,P,y);y+=52}
+  y+=18;
+  ctx.strokeStyle="#d8e8de";ctx.beginPath();ctx.moveTo(P,y);ctx.lineTo(W-P,y);ctx.stroke();y+=58;
+  ctx.fillStyle="#0a6b54";ctx.font='700 38px "Hind Siliguri",sans-serif';
+  ctx.fillText("Dhonnobad for shopping with Ponayna!",P,y);y+=50;
+  ctx.font='400 30px "Hind Siliguri",sans-serif';ctx.fillStyle="#5b726d";
+  ctx.fillText("Please keep this bill for exchange within 7 days. We will call "+o.customer.phone+" to confirm your order.",P,y);
+  return canvas;
+}
 /* ---------- admin ---------- */
 var adminUnlocked=false, editingId=null, adminImgData="";
 function twoStep(btn,label,fn){if(btn.dataset.armed){delete btn.dataset.armed;fn()}else{btn.dataset.armed='1';var old=btn.textContent;btn.textContent=label;setTimeout(function(){if(btn.isConnected){delete btn.dataset.armed;btn.textContent=old}},3500)}}
@@ -1172,10 +1508,11 @@ function openAdmin(){
   if(BACKEND && sb && adminUser) fetchAdminOrders();
 }
 function renderAdmin(){
-  if(BACKEND && !adminUser){
+  if(BACKEND && !isAdminUser){
     $("adminContent").innerHTML='<div class="admin-box" style="max-width:560px;margin:auto"><div class="eyebrow">Admin</div><h2>Shop admin</h2>'+
       '<span class="backend-pill">Supabase backend connected</span>'+
-      '<p style="color:var(--muted)">Log in with the admin email and password you created in Supabase (Authentication → Users). Products, orders and settings are stored in Supabase and seen by every visitor.</p>'+
+      '<p style="color:var(--muted)">Log in with the admin email and password you created in Supabase (Authentication → Users). Only the allowlisted admin email can open this panel — customer accounts cannot. Products, orders and settings are stored in Supabase and seen by every visitor.</p>'+
+      (currentUser?'<div class="notice">You are logged in as <b>'+esc(currentUser.email)+'</b>, which is not the shop admin email. Log in below with the admin email to continue.</div>':'')+
       (backendError?'<div class="notice">Backend message: '+esc(backendError)+'<br>If you have not run the setup SQL yet, open “Backend setup” below, run it in the Supabase SQL Editor, then reload this page.</div>':'')+
       '<form id="adminLogin">'+
       '<div class="field"><label for="adminEmail">Admin email</label><input id="adminEmail" type="email" autocomplete="username" placeholder="you@example.com"></div>'+
@@ -1187,7 +1524,11 @@ function renderAdmin(){
       if(!sb){$("adminErr").textContent="Supabase library could not load — check internet and reload.";$("f-pass").classList.add("invalid");return}
       var r=await sb.auth.signInWithPassword({email:$("adminEmail").value.trim(),password:$("adminPass").value});
       if(r.error){$("adminErr").textContent=r.error.message;$("f-pass").classList.add("invalid");return}
-      adminUser=r.data.user;adminUnlocked=true;
+      await refreshAuthUser(r.data.user);
+      if(!isAdminUser){
+        $("adminErr").textContent="This email is not the shop admin email, so the admin panel cannot open. (You are now logged in as a customer.)";
+        $("f-pass").classList.add("invalid");return;
+      }
       await loadBackendData(); await fetchAdminOrders();
       renderAdmin(); toast("Welcome, admin");
     });
@@ -1226,6 +1567,7 @@ function renderAdmin(){
       : '<span class="backend-pill off">Backend not connected yet</span>'+
         '<p style="color:var(--muted)">Products, settings and orders are saved in this browser (localStorage) on this device only. Connect the free Supabase backend so every customer sees the same shop.</p>')+
     setupHtml()+
+    sheetSetupHtml()+
 
     '<h3>Shop settings</h3>'+
     '<div class="form-grid">'+
@@ -1261,14 +1603,16 @@ function renderAdmin(){
 
     '<h3>Orders ('+orders.length+')'+(BACKEND?' <button class="btn ghost small" id="refreshOrders" style="margin-left:8px">Refresh</button>':'')+'</h3><div id="adminOrders">'+
     (orders.length?orders.map(function(o,idx){
+      registerBill(o);
       return '<div class="order-card"><div class="head"><b>'+esc(o.id)+'</b><span class="status-pill">'+esc(o.status)+'</span></div>'+
       '<p>'+new Date(o.date).toLocaleString()+' • '+esc(o.customer.payment)+' • '+(o.customer.area==="outside"?"Outside Dhaka":"Inside Dhaka")+'</p>'+
-      '<p><b>'+esc(o.customer.name)+'</b> • '+esc(o.customer.phone)+'<br>'+esc(o.customer.address)+(o.customer.note?'<br>Note: '+esc(o.customer.note):'')+'</p>'+
+      '<p><b>'+esc(o.customer.name)+'</b> • '+esc(o.customer.phone)+((o.email||o.customer.email)?' • '+esc(o.email||o.customer.email):'')+'<br>'+esc(o.customer.address)+(o.customer.note?'<br>Note: '+esc(o.customer.note):'')+'</p>'+
       o.items.map(function(i){return '<p>• '+esc(i.name)+' ('+esc(i.size)+') × '+(Number(i.qty)||0)+' — '+money(i.line)+'</p>'}).join("")+
       '<p>Subtotal '+money(o.subtotal)+' + Delivery '+(o.delivery?money(o.delivery):"Free")+' = <b>'+money(o.total)+'</b></p>'+
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">'+
       '<label style="font-weight:700">Status <select data-status="'+idx+'">'+["Pending","Confirmed","Delivered","Cancelled"].map(function(st){return '<option'+(st===o.status?" selected":"")+'>'+st+'</option>'}).join("")+'</select></label>'+
       '<a class="btn wa small" target="_blank" rel="noopener" href="https://wa.me/880'+String(o.customer.phone).replace(/[^0-9]/g,"").replace(/^0/,"")+'">WhatsApp customer</a>'+
+      '<button class="btn ghost small" data-bill="'+esc(o.id)+'">Download bill (PDF)</button>'+
       '<button class="btn danger small" data-del-order="'+idx+'">Delete order</button></div></div>';
     }).join(""):'<p style="color:var(--muted)">'+(BACKEND?'No orders yet. Customer orders will appear here as soon as they check out.':'No orders yet. Orders placed on this device will appear here.')+'</p>')+'</div>'+
 
@@ -1401,11 +1745,21 @@ function renderAdmin(){
   });
   $("adminLock").addEventListener("click",async function(){
     if(BACKEND && sb) await sb.auth.signOut();
-    adminUser=null;adminUnlocked=false;backendOrders=null;closeAll();toast(BACKEND?"Logged out":"Admin locked");
+    await refreshAuthUser(null);
+    backendOrders=null;closeAll();toast(BACKEND?"Logged out":"Admin locked");
   });
 }
-$("adminLink").addEventListener("click",function(){location.hash="admin";openAdmin()});
-window.addEventListener("hashchange",function(){if(location.hash==="#admin")openAdmin()});
+/* Admin is private: there is no public Admin button anywhere.
+   The owner opens it only by typing #admin at the end of the shop
+   URL. The hash is removed from the address bar as soon as it is
+   used, so reloading or sharing the link never pops admin up for
+   a visitor. A plain homepage visit never opens admin. */
+function checkAdminHash(){
+  if(location.hash!=="#admin") return;
+  try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}
+  openAdmin();
+}
+window.addEventListener("hashchange",checkAdminHash);
 
 
 /* ---------- Supabase backend ---------- */
@@ -1439,6 +1793,7 @@ var SUPABASE_SQL = [
 "  delivery_charge numeric not null default 0,",
 "  total numeric not null default 0,",
 "  note text default '',",
+"  customer_email text,",
 "  status text not null default 'Pending',",
 "  created_at timestamptz not null default now()",
 ");",
@@ -1503,7 +1858,16 @@ var SUPABASE_SQL = [
 "    and jsonb_array_length(items) between 1 and 50",
 "    and char_length(address) between 8 and 500",
 "    and total >= 0 and subtotal >= 0 and delivery_charge >= 0",
+"    and (customer_email is null",
+"         or lower(customer_email) = lower(coalesce(auth.jwt() ->> 'email', '')))",
 "  );",
+"",
+"-- Logged-in customers can read ONLY their own orders (My Orders)",
+"drop policy if exists orders_customer_select on public.orders;",
+"create policy orders_customer_select on public.orders",
+"  for select to authenticated",
+"  using (customer_email is not null",
+"         and lower(customer_email) = lower(coalesce(auth.jwt() ->> 'email', '')));",
 "",
 "-- Only allowlisted admin emails can manage the shop / read orders",
 "drop policy if exists products_admin_all on public.products;",
@@ -1531,25 +1895,82 @@ var SUPABASE_SQL = [
 "grant execute on function public.decrement_stock(bigint, integer) to anon, authenticated;"
 ].join("\n");
 
+var CUSTOMER_SQL = [
+"-- Ponayna customer accounts — extra SQL for an EXISTING backend",
+"-- (Skip this if you ran the full setup SQL above after customer",
+"--  accounts were added; it is already included there.)",
+"-- Run once: Supabase dashboard -> SQL Editor -> New query -> paste -> Run",
+"",
+"alter table public.orders add column if not exists customer_email text;",
+"",
+"create index if not exists orders_customer_email_idx",
+"  on public.orders (lower(customer_email));",
+"",
+"-- Logged-in customers can read ONLY their own orders (My Orders)",
+"drop policy if exists orders_customer_select on public.orders;",
+"create policy orders_customer_select on public.orders",
+"  for select to authenticated",
+"  using (customer_email is not null",
+"         and lower(customer_email) = lower(coalesce(auth.jwt() ->> 'email', '')));",
+"",
+"-- Orders may carry an email only when it is the logged-in customer's own",
+"drop policy if exists orders_public_insert on public.orders;",
+"create policy orders_public_insert on public.orders",
+"  for insert to anon, authenticated",
+"  with check (",
+"    id ~ '^PON-[A-Z0-9]{6,20}$'",
+"    and status = 'Pending'",
+"    and char_length(customer_name) between 1 and 120",
+"    and mobile ~ '^01[3-9][0-9]{8}$'",
+"    and jsonb_typeof(items) = 'array'",
+"    and jsonb_array_length(items) between 1 and 50",
+"    and char_length(address) between 8 and 500",
+"    and total >= 0 and subtotal >= 0 and delivery_charge >= 0",
+"    and (customer_email is null",
+"         or lower(customer_email) = lower(coalesce(auth.jwt() ->> 'email', '')))",
+"  );",
+"",
+"grant select on public.orders to authenticated;"
+].join("\n");
+
 function setupHtml(){
   return '<details class="setup-box"><summary>Backend setup — free Supabase (one time, ~5 minutes)</summary>'+
+    '<p style="color:var(--muted)"><b>How to open Admin:</b> there is no public Admin button, so customers never see it. Type <code>#admin</code> at the end of your shop URL (for example <code>your-shop-address/#admin</code>) and press Enter. The <code>#admin</code> disappears from the address bar after opening, so reloading or sharing the link will not show admin to anyone.</p>'+
     '<ol>'+
     '<li>Go to <a href="https://supabase.com" target="_blank" rel="noopener"><b>supabase.com</b></a>, sign up free, and create a new project (name: <code>ponayna</code>). Wait until it finishes setting up.</li>'+
     '<li>In Supabase, open <b>SQL Editor → New query</b>, paste the SQL below (Copy SQL button). <b>First change <code>YOUR-EMAIL@example.com</code> in the SQL to your own email</b> — only that email will have admin access. Then click <b>Run</b>. This creates the <code>products</code>, <code>orders</code>, <code>settings</code> and <code>admins</code> tables with safe access rules.</li>'+
-    '<li>Open <b>Authentication → Users → Add user</b> and create your admin login with <b>the same email</b> you put in the SQL + a strong password. Also turn <b>off</b> “Allow new users to sign up” in <b>Authentication → Sign In / Providers</b> (extra safety — admin access is already limited to your email).</li>'+
+    '<li>Open <b>Authentication → Users → Add user</b> and create your admin login with <b>the same email</b> you put in the SQL + a strong password. For <b>customer accounts</b>, keep <b>“Allow new users to sign up” ON</b> in <b>Authentication → Sign In / Providers → Email</b> — this is safe, because admin access is limited to your allowlisted email only; customers can never open Admin. For instant customer signup, turn <b>“Confirm email” OFF</b> there; if you keep it ON, also set your shop address as the <b>Site URL</b> in <b>Authentication → URL Configuration</b> so confirmation links return to the shop.</li>'+
     '<li>Open <b>Settings → API</b>. Copy the <b>Project URL</b> and the <b>anon public</b> key. (Never use the <code>service_role</code> key on a website.)</li>'+
     '<li>Open this site’s <code>index.html</code>, find the <b>CONFIG</b> block at the top of the script, and paste them into <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code>. Re-upload <code>index.html</code> to GitHub.</li>'+
-    '<li>Reload the shop, open <b>Admin</b>, log in with your admin email, and click <b>“Import demo products to backend”</b>. Then set your WhatsApp number in Shop settings. Done — every customer now sees the same products, and orders arrive in this Admin panel.</li>'+
+    '<li>Reload the shop, open <b>Admin</b> by adding <code>#admin</code> to the shop URL, log in with your admin email, and click <b>“Import demo products to backend”</b>. Then set your WhatsApp number in Shop settings. Done — every customer now sees the same products, and orders arrive in this Admin panel.</li>'+
     '</ol>'+
     '<textarea class="sql-box" readonly aria-label="Supabase SQL setup script">'+esc(SUPABASE_SQL)+'</textarea>'+
     '<div style="margin-top:10px"><button class="btn accent small" type="button" data-copy-sql>Copy SQL</button></div>'+
+    '</details>'+
+    '<details class="setup-box"><summary>Customer accounts — extra SQL + Auth settings (one time)</summary>'+
+    '<p style="color:var(--muted)">Customers can create an account from the <b>person icon</b> at the top of the shop (email + password), check out faster with saved details, and see their orders with bill PDF download in <b>My Orders</b>. Guest checkout still works.</p>'+
+    '<ol>'+
+    '<li>Run the SQL below once in <b>Supabase → SQL Editor</b>. It adds the <code>customer_email</code> column to orders and lets each logged-in customer read <b>only their own</b> orders. Existing products, orders and admin access are untouched. (Until you run it, checkout still works — orders just save without the account email.)</li>'+
+    '<li>In <b>Supabase → Authentication → Sign In / Providers → Email</b>: keep <b>“Allow new users to sign up” ON</b>. Turn <b>“Confirm email” OFF</b> for instant signup, or keep it ON and set your shop address as <b>Site URL</b> in <b>Authentication → URL Configuration</b>.</li>'+
+    '<li>Admin stays private: no public button, open it only with <code>#admin</code> at the end of the shop URL, and only your allowlisted admin email can log in there.</li>'+
+    '</ol>'+
+    '<textarea class="sql-box" readonly aria-label="Customer accounts SQL script">'+esc(CUSTOMER_SQL)+'</textarea>'+
+    '<div style="margin-top:10px"><button class="btn accent small" type="button" data-copy-sql>Copy SQL</button></div>'+
+    '</details>';
+}
+function sheetSetupHtml(){
+  return '<details class="setup-box"><summary>Google Sheet order backup'+(SHEET_FORM_URL?' — connected \u2713':' — off')+'</summary>'+
+    (SHEET_FORM_URL
+      ? '<p style="color:var(--muted)">Backup is <b>ON</b> and connected via <b>Google Form</b>: every successful order is sent to the form automatically, and <b>Muse syncs the responses into your <code>Ponayna Orders</code> Google Sheet</b> as rows (date, order ID, name, mobile, address, items, total). Nothing for you to set up. Supabase stays the main order list — the Sheet is your extra backup and hisab copy. Keep the Sheet private, it has customer mobile numbers and addresses.</p>'
+      : '<p style="color:var(--muted)">Backup is <b>OFF</b> right now. Ask Muse to reconnect it — Muse sets up the Google Form and syncs responses into the <code>Ponayna Orders</code> Sheet; no steps needed from you.</p>')+
     '</details>';
 }
 document.addEventListener("click",async function(e){
   var b=e.target.closest("[data-copy-sql]"); if(!b)return;
   var box=b.closest(".setup-box").querySelector(".sql-box");
-  try{ await navigator.clipboard.writeText(box.value); toast("SQL copied — paste it in Supabase SQL Editor"); }
-  catch(err){ box.focus(); box.select(); try{document.execCommand("copy");toast("SQL copied")}catch(e2){toast("Select the SQL text and copy it manually")} }
+  var done="SQL copied \u2014 paste it in Supabase SQL Editor";
+  try{ await navigator.clipboard.writeText(box.value); toast(done); }
+  catch(err){ box.focus(); box.select(); try{document.execCommand("copy");toast(done)}catch(e2){toast("Select the text and copy it manually")} }
 });
 
 function mapProduct(r){
@@ -1563,8 +1984,8 @@ function productRow(p){
     stock:p.stock||0,image_url:p.img||"",badge:p.badge||"New",sizes:(p.sizes||["Free Size"]).join(", ")};
 }
 function mapOrder(r){
-  return {id:r.id,date:r.created_at,
-    customer:{name:r.customer_name,phone:r.mobile,address:r.address,area:r.area,payment:r.payment_method,note:r.note||""},
+  return {id:r.id,date:r.created_at,email:r.customer_email||"",
+    customer:{name:r.customer_name,phone:r.mobile,address:r.address,area:r.area,payment:r.payment_method,note:r.note||"",email:r.customer_email||""},
     items:Array.isArray(r.items)?r.items:[],
     subtotal:+r.subtotal||0,delivery:+r.delivery_charge||0,total:+r.total||0,status:r.status||"Pending"};
 }
@@ -1593,10 +2014,26 @@ async function loadBackendData(){
   saveSettings(); updateBadges(); renderGrid(true); renderCart(); renderWish();
 }
 async function fetchAdminOrders(){
-  if(!sb || !adminUser) return;
+  if(!sb || !isAdminUser) return;
   var r=await sb.from("orders").select("*").order("created_at",{ascending:false});
   if(r.error){ backendError=r.error.message; return; }
   backendOrders=(r.data||[]).map(mapOrder);
+}
+/* A logged-in user is a customer unless their email is in the
+   admins allowlist (checked via the is_admin() SQL function). */
+async function refreshAuthUser(user){
+  currentUser=user||null;
+  isAdminUser=false;
+  if(currentUser && sb){
+    try{
+      var r=await sb.rpc("is_admin");
+      if(!r.error) isAdminUser=!!r.data;
+    }catch(e){}
+  }
+  adminUser=isAdminUser?currentUser:null;
+  adminUnlocked=isAdminUser;
+  if(!isAdminUser) backendOrders=null;
+  updateAccountBtn();
 }
 async function initBackend(){
   if(!BACKEND) return;
@@ -1606,21 +2043,26 @@ async function initBackend(){
   }
   sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
   var sess=await sb.auth.getSession();
-  adminUser=(sess.data && sess.data.session) ? sess.data.session.user : null;
-  if(adminUser) adminUnlocked=true;
+  await refreshAuthUser((sess.data && sess.data.session) ? sess.data.session.user : null);
   sb.auth.onAuthStateChange(function(ev,session){
-    adminUser=session?session.user:null;
-    if(!adminUser){adminUnlocked=false;backendOrders=null}
+    /* defer: calling Supabase inside this callback can deadlock */
+    setTimeout(async function(){
+      await refreshAuthUser(session?session.user:null);
+      if(isAdminUser) await fetchAdminOrders();
+      if($("adminModal").classList.contains("on")) renderAdmin();
+      if($("accountModal").classList.contains("on") && !$("ordersBack")) renderAccount();
+    },0);
   });
   await loadBackendData();
-  if(adminUser) await fetchAdminOrders();
+  if(isAdminUser) await fetchAdminOrders();
   if($("adminModal").classList.contains("on")) renderAdmin();
 }
 
 /* ---------- init ---------- */
 renderSlides(); renderNav(); renderGrid(true); renderCart(); renderWish(); updateBadges(); restartAuto();
 initBackend();
-if(location.hash==="#admin") openAdmin();
+/* Only an explicit #admin in the URL opens admin — never on a plain visit */
+checkAdminHash();
 </script>
 </body>
 </html>
